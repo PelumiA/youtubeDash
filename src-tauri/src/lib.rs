@@ -1,5 +1,6 @@
 mod ai;
 mod db;
+mod edit;
 mod fsops;
 mod ideas;
 mod scan;
@@ -14,12 +15,14 @@ use serde::Serialize;
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 struct AppState {
     db: Mutex<Connection>,
     /// App-owned copies of captured idea screenshots.
     idea_images: PathBuf,
+    /// The app's own data folder: speech models, preview copies, render scratch space.
+    data_dir: PathBuf,
 }
 
 type CmdResult<T> = Result<T, String>;
@@ -487,6 +490,153 @@ async fn save_project_summary(app: AppHandle, state: State<'_, AppState>, projec
     Ok(Some(path.to_string_lossy().to_string()))
 }
 
+const SPEECH_MODEL_SETTING: &str = "editor.speechModel";
+
+/// A scratch folder for one job, removed when dropped. Only ever holds files we wrote.
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn new(data_dir: &Path) -> Self {
+        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();
+        Scratch(data_dir.join("edit-work").join(format!("{nanos:x}")))
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SpeechStatus {
+    model_path: Option<String>,
+    /// This ffmpeg can transcribe / draw captions.
+    can_transcribe: bool,
+    can_caption: bool,
+    downloads: &'static [edit::SpeechModel],
+}
+
+fn speech_model(conn: &Connection) -> Option<String> {
+    thumbs::get_setting(conn, SPEECH_MODEL_SETTING).ok().flatten().filter(|p| Path::new(p).is_file())
+}
+
+#[tauri::command]
+async fn speech_status(state: State<'_, AppState>) -> CmdResult<SpeechStatus> {
+    let model_path = speech_model(&*state.db.lock().map_err(err)?);
+    let (can_transcribe, can_caption) = tauri::async_runtime::spawn_blocking(|| (edit::has_filter("whisper"), edit::has_filter("ass"))).await.map_err(err)?;
+    Ok(SpeechStatus { model_path, can_transcribe, can_caption, downloads: edit::SPEECH_MODELS })
+}
+
+#[tauri::command]
+fn set_speech_model(state: State<'_, AppState>, path: String) -> CmdResult<()> {
+    edit::check_model(Path::new(&path))?;
+    let conn = state.db.lock().map_err(err)?;
+    thumbs::set_setting(&conn, SPEECH_MODEL_SETTING, &path).map_err(err)
+}
+
+/// Downloads one of the listed models (never an arbitrary URL) after the user confirms.
+#[tauri::command]
+async fn download_speech_model(app: AppHandle, state: State<'_, AppState>, id: String) -> CmdResult<()> {
+    let model = *edit::SPEECH_MODELS.iter().find(|m| m.id == id).ok_or("Unknown speech model.")?;
+    let dest = state.data_dir.join("models").join(format!("ggml-{}.bin", model.id));
+    let to = dest.clone();
+    tauri::async_runtime::spawn_blocking(move || edit::download_model(model.url, &to, |p| { let _ = app.emit("edit-progress", p); })).await.map_err(err)??;
+    let conn = state.db.lock().map_err(err)?;
+    thumbs::set_setting(&conn, SPEECH_MODEL_SETTING, &dest.to_string_lossy()).map_err(err)
+}
+
+fn clip_row(state: &State<'_, AppState>, id: i64) -> CmdResult<db::MediaRow> {
+    let conn = state.db.lock().map_err(err)?;
+    db::get_media(&conn, &[id]).map_err(err)?.pop().ok_or_else(|| "Clip not found. Rescan the folder.".into())
+}
+
+#[tauri::command]
+fn load_edit(state: State<'_, AppState>, media_file_id: i64) -> CmdResult<Option<String>> {
+    let conn = state.db.lock().map_err(err)?;
+    edit::load(&conn, media_file_id).map_err(err)
+}
+
+#[tauri::command]
+fn save_edit(state: State<'_, AppState>, media_file_id: i64, doc_json: String) -> CmdResult<()> {
+    let conn = state.db.lock().map_err(err)?;
+    edit::save(&conn, media_file_id, &doc_json).map_err(err)
+}
+
+/// Transcribes a clip on this computer. Reads the clip only.
+#[tauri::command]
+async fn transcribe_clip(app: AppHandle, state: State<'_, AppState>, media_file_id: i64) -> CmdResult<edit::Transcript> {
+    let source = PathBuf::from(clip_row(&state, media_file_id)?.path);
+    let model = speech_model(&*state.db.lock().map_err(err)?).ok_or("Choose a speech model first.")?;
+    let scratch = Scratch::new(&state.data_dir);
+    tauri::async_runtime::spawn_blocking(move || edit::transcribe(&source, Path::new(&model), &scratch.0, |p| { let _ = app.emit("edit-progress", p); })).await.map_err(err)?
+}
+
+/// Preview copy for footage the webview can't play. Lives in the app's data folder.
+#[tauri::command]
+async fn clip_proxy(app: AppHandle, state: State<'_, AppState>, media_file_id: i64) -> CmdResult<String> {
+    let row = clip_row(&state, media_file_id)?;
+    let dir = state.data_dir.join("previews");
+    app.asset_protocol_scope().allow_directory(&dir, false).map_err(err)?;
+    let path = tauri::async_runtime::spawn_blocking(move || edit::proxy(Path::new(&row.path), &row.file_hash, &dir)).await.map_err(err)??;
+    Ok(path.to_string_lossy().to_string())
+}
+
+/// Overlay files come from the library index, so only scanned media can be used.
+fn resolve_overlays(state: &State<'_, AppState>, plan: &edit::RenderPlan) -> CmdResult<Vec<edit::OverlayFile>> {
+    plan.overlays
+        .iter()
+        .map(|o| {
+            let row = clip_row(state, o.media_file_id).map_err(|_| "A B-roll file is no longer in the library. Remove it or rescan.".to_string())?;
+            let path = PathBuf::from(&row.path);
+            if row.kind == "audio" {
+                return Err("B-roll must be a photo or a video.".into());
+            }
+            Ok(edit::OverlayFile { is_photo: row.kind == "photo", hdr: false, path, plan: o.clone() })
+        })
+        .collect()
+}
+
+fn probe_overlays(mut overlays: Vec<edit::OverlayFile>) -> CmdResult<Vec<edit::OverlayFile>> {
+    for o in &mut overlays {
+        if !o.is_photo {
+            o.hdr = edit::probe(&o.path)?.hdr;
+        }
+    }
+    Ok(overlays)
+}
+
+/// Storyboard frames (base64 JPEG) rendered through the same pipeline as the final file.
+#[tauri::command]
+async fn edit_stills(state: State<'_, AppState>, media_file_id: i64, plan: edit::RenderPlan, times: Vec<f64>) -> CmdResult<Vec<String>> {
+    use base64::Engine;
+    let source = PathBuf::from(clip_row(&state, media_file_id)?.path);
+    let overlays = resolve_overlays(&state, &plan)?;
+    let scratch = Scratch::new(&state.data_dir);
+    let frames = tauri::async_runtime::spawn_blocking(move || edit::stills(&source, &plan, &probe_overlays(overlays)?, &times, &scratch.0)).await.map_err(err)??;
+    Ok(frames.iter().map(|f| base64::engine::general_purpose::STANDARD.encode(f)).collect())
+}
+
+/// Renders a new version into `<root>/_edits/<clip>/`. The source clip is only read.
+#[tauri::command]
+async fn render_edit(app: AppHandle, state: State<'_, AppState>, root: String, media_file_id: i64, plan: edit::RenderPlan) -> CmdResult<edit::RenderResult> {
+    let root = PathBuf::from(normalize_root(&root));
+    let source = PathBuf::from(clip_row(&state, media_file_id)?.path);
+    if !source.starts_with(&root) {
+        return Err("The clip isn't in this media folder.".into());
+    }
+    let overlays = resolve_overlays(&state, &plan)?;
+    let scratch = Scratch::new(&state.data_dir);
+    tauri::async_runtime::spawn_blocking(move || {
+        edit::render(&source, &root, &plan, &probe_overlays(overlays)?, &scratch.0, |p| {
+            let _ = app.emit("edit-progress", p);
+        })
+    })
+    .await
+    .map_err(err)?
+}
+
 #[tauri::command]
 fn dashboard_summary(state: State<'_, AppState>) -> CmdResult<db::DashboardSummary> {
     let conn = state.db.lock().map_err(err)?;
@@ -501,7 +651,7 @@ pub fn run() {
             let dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&dir)?;
             let conn = db::open(&dir.join("creator-dashboard.db"))?;
-            app.manage(AppState { db: Mutex::new(conn), idea_images: dir.join("idea-images") });
+            app.manage(AppState { db: Mutex::new(conn), idea_images: dir.join("idea-images"), data_dir: dir });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -552,6 +702,15 @@ pub fn run() {
             plan_starter_folders,
             create_starter_folders,
             save_project_summary,
+            speech_status,
+            set_speech_model,
+            download_speech_model,
+            load_edit,
+            save_edit,
+            transcribe_clip,
+            clip_proxy,
+            edit_stills,
+            render_edit,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

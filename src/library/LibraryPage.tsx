@@ -5,6 +5,7 @@ import { MAX_FILES_PER_RUN, PRESETS, allPresets, guessType, planRenames, slugify
 import { basename, dirname, isUnder, joinPath } from "./paths";
 import { TAG_PALETTE, tagColor } from "./tags";
 import ClipEditor from "./ClipEditor";
+import AdEditor from "../editor/AdEditor";
 import type { BatchSummary, MediaFile, ScanResult } from "./types";
 import type { Focus } from "../app/App";
 import { SETTINGS, getJson } from "../app/settings";
@@ -30,6 +31,7 @@ export default function LibraryPage({ focus }: { focus?: Focus | null }) {
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const [clip, setClip] = useState<MediaFile | null>(null);
+  const [ad, setAd] = useState<MediaFile | null>(null);
   const [sectionCounts, setSectionCounts] = useState<Record<string, number>>({});
   const [presets, setPresets] = useState<NamingPreset[]>(PRESETS);
   const [highlight, setHighlight] = useState<number | null>(null);
@@ -192,6 +194,8 @@ export default function LibraryPage({ focus }: { focus?: Focus | null }) {
     );
   }
 
+  if (ad) return <AdEditor key={ad.id} file={ad} files={files} root={scan.root} onBack={() => setAd(null)} />;
+
   const allSelected = selected.size === files.length && files.length > 0;
 
   return (
@@ -308,7 +312,7 @@ export default function LibraryPage({ focus }: { focus?: Focus | null }) {
                   <th className="px-3 py-2 font-medium">Duration</th>
                   <th className="px-3 py-2 font-medium">Date</th>
                   <th className="px-3 py-2 font-medium">Tags</th>
-                  <th className="px-3 py-2 font-medium">Sections</th>
+                  <th className="px-3 py-2 font-medium">Edit</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-line">
@@ -342,7 +346,8 @@ export default function LibraryPage({ focus }: { focus?: Focus | null }) {
                     <td className="px-3 py-1.5">
                       <TagCell file={f} onToggle={(t) => toggleTag(f, t)} />
                     </td>
-                    <td className="px-3 py-1.5">
+                    <td className="whitespace-nowrap px-3 py-1.5">
+                      {f.kind === "video" && <Button variant="ghost" className="!px-2 !py-0.5 text-xs" onClick={() => setAd(f)}>Edit ad…</Button>}
                       {f.kind !== "photo" && (
                         <Button variant="ghost" className="!px-2 !py-0.5 text-xs" onClick={() => setClip(f)}>
                           {sectionCounts[f.id] ? `${sectionCounts[f.id]} sections` : "Split…"}

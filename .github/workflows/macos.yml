@@ -41,11 +41,11 @@ jobs:
       - run: npm ci
 
       # Run the test suites once, natively on the Apple Silicon runner. ffmpeg lets the
-      # long-clip test exercise the Homebrew lookup instead of skipping.
+      # long-clip and ad-render tests exercise the Homebrew lookup instead of skipping.
       - name: Tests
         if: matrix.target == 'aarch64-apple-darwin'
         run: |
-          brew install ffmpeg
+          brew install ffmpeg-full
           npm test
           (cd src-tauri && cargo test)
 

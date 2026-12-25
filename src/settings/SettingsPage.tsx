@@ -4,6 +4,8 @@ import AiSettingsField, { aiBadgeText, aiDestination } from "../app/AiSettingsFi
 import { SETTINGS, getJson, setJson } from "../app/settings";
 import { SHORTCUTS } from "../app/shortcuts";
 import { Badge, Button, Panel } from "../app/ui";
+import SpeechSetup from "../editor/SpeechSetup";
+import { DEFAULT_VOCAB, type VocabRule } from "../editor/cleanup";
 import TaxonomyEditor from "../ideas/TaxonomyEditor";
 import { DEFAULT_TAXONOMY, type Taxonomy } from "../ideas/taxonomy";
 import { PRESETS, allPresets, parseTypeLines, renderFilename, slugify, typeLines, validatePreset, type NamingPreset } from "../library/renameEngine";
@@ -21,6 +23,7 @@ export default function SettingsPage({ onRunSetup, onTour }: { onRunSetup: () =>
   const [weights, setWeights] = useState<Weights>(DEFAULT_WEIGHTS);
   const [projectsDir, setProjectsDir] = useState<string | null>(null);
   const [taxonomy, setTaxonomy] = useState<Taxonomy>(DEFAULT_TAXONOMY);
+  const [vocab, setVocab] = useState<VocabRule[]>(DEFAULT_VOCAB);
   const [ai, setAi] = useState<AiStatus | null>(null);
   const [saved, setSaved] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -34,6 +37,7 @@ export default function SettingsPage({ onRunSetup, onTour }: { onRunSetup: () =>
       setWeights({ ...DEFAULT_WEIGHTS, ...(await getJson<Partial<Weights>>(SETTINGS.weights, {})) });
       setProjectsDir(await api.getSetting(SETTINGS.projectsDir));
       setTaxonomy({ ...DEFAULT_TAXONOMY, ...(await getJson<Partial<Taxonomy>>(SETTINGS.taxonomy, {})) });
+      setVocab(await getJson<VocabRule[]>(SETTINGS.editorVocab, DEFAULT_VOCAB));
       setAi(await api.aiStatus());
       setLoaded(true);
     })().catch((e) => setError(String(e)));
@@ -107,6 +111,24 @@ export default function SettingsPage({ onRunSetup, onTour }: { onRunSetup: () =>
             onSave={(p) => saveCustom(custom.some((c) => c.id === p.id) ? custom.map((c) => (c.id === p.id ? p : c)) : [...custom, p], `preset "${p.label}"`)}
             onRemove={(id) => saveCustom(custom.filter((c) => c.id !== id), "preset removed")}
           />
+        </div>
+      </Panel>
+
+      <Panel title="Ad editor">
+        <div className="space-y-4 p-4">
+          <SpeechSetup />
+          <div>
+            <h3 className="mb-1 text-xs font-semibold uppercase tracking-wide text-muted">Always-fix words</h3>
+            <p className="mb-2 text-xs text-muted">Names and terms the transcriber mishears. Add one by double-clicking a word in a transcript and ticking “always”.</p>
+            <ul className="flex flex-wrap gap-2">
+              {vocab.map((v) => (
+                <li key={v.heard} className="flex items-center gap-1.5 rounded bg-sunken px-2 py-1 text-xs">
+                  {v.heard} → <b>{v.write}</b>
+                  <button aria-label={`Remove ${v.heard}`} className="text-muted hover:text-danger" onClick={() => { const next = vocab.filter((x) => x !== v); save("always-fix words", () => setJson(SETTINGS.editorVocab, next)); setVocab(next); }}>✕</button>
+                </li>
+              ))}
+            </ul>
+          </div>
         </div>
       </Panel>
 

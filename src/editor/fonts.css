@@ -1,0 +1,3 @@
+/* The same files are burned in by the renderer, so the preview matches the output. */
+@font-face { font-family: "Archivo Caption"; src: url("./fonts/ArchivoCaption-Bold.ttf"); }
+@font-face { font-family: "Archivo Headline"; src: url("./fonts/ArchivoHeadline-Black.ttf"); }

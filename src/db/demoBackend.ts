@@ -47,6 +47,24 @@ const files: MediaFile[] = seed.map(([name, meta], i) => ({
   ...meta,
 }));
 
+/** A made-up take with an um, a stumble, a repeated line and a weight number to edit. */
+const demoTake = "Um, if you're tired of of starting over, you are not the problem. | The best thing you can do is just to, uh, | The best thing you can do is just to build a simple plan. | One client lost 40 pounds in three months. | Comment groovy games and I'll show you how.";
+function demoTranscript() {
+  const words: Array<{ startS: number; endS: number; text: string }> = [];
+  const envelope: number[] = Array(60).fill(-60);
+  for (const tok of demoTake.split(" ")) {
+    if (tok === "|") { envelope.push(...Array(90).fill(-60)); continue; }
+    const start = envelope.length / 100;
+    envelope.push(...Array(12 + tok.length * 5).fill(-18));
+    words.push({ startS: start, endS: envelope.length / 100, text: tok });
+    if (/[.,]$/.test(tok)) envelope.push(...Array(20).fill(-60));
+  }
+  envelope.push(...Array(100).fill(-60));
+  return { probe: { durationS: envelope.length / 100, fps: 30, hasVideo: true, hasAudio: true, hdr: false }, words, envelope };
+}
+const demoEdits = new Map<number, string>();
+let demoModelPath: string | null = null;
+
 interface LoggedOp extends MoveOp {
   batchId: string;
   kind: "rename" | "archive";
@@ -390,6 +408,18 @@ const handlers: Record<string, (args: any) => unknown> = {
     const p = projects.find((x) => x.id === projectId)!;
     return joinPath(p.folderPath ?? "C:\\Demo\\Documents", `${p.slug}-summary.md`);
   },
+  speech_status: () => ({
+    modelPath: demoModelPath, canTranscribe: true, canCaption: true,
+    downloads: [{ id: "small.en", label: "Accurate", sizeMb: 488, url: "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.en.bin" }],
+  }),
+  set_speech_model: ({ path }: { path: string }) => { demoModelPath = path; },
+  download_speech_model: ({ id }: { id: string }) => { demoModelPath = `C:\\Demo\\ggml-${id}.bin`; },
+  load_edit: ({ mediaFileId }: { mediaFileId: number }) => demoEdits.get(mediaFileId) ?? null,
+  save_edit: ({ mediaFileId, docJson }: { mediaFileId: number; docJson: string }) => { demoEdits.set(mediaFileId, docJson); },
+  transcribe_clip: () => demoTranscript(),
+  clip_proxy: () => "",
+  edit_stills: ({ times }: { times: number[] }) => times.map(() => ""),
+  render_edit: () => { throw new Error("Rendering needs the desktop app."); },
   dashboard_summary: () => ({
     filesIndexed: visible().length,
     batchesApplied: new Set(log.filter((o) => !o.undoneAt).map((o) => o.batchId)).size,
