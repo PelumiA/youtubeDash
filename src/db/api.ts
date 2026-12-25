@@ -7,6 +7,7 @@ import type { BatchSummary, MediaFile, MoveOp, ScanResult } from "../library/typ
 import type { ClipSection, CutAnalysis, ExportResult } from "../library/sections";
 import type { AiCritique } from "../thumbnails/score";
 import type { Suggestion } from "../ideas/taxonomy";
+import type { RenderPlan, RenderResult, SpeechStatus, Transcript } from "../editor/types";
 import { demoInvoke } from "./demoBackend";
 
 export interface DashboardSummary {
@@ -191,6 +192,17 @@ export const api = {
   searchAll: (query: string) => call<SearchResults>("search_all", { query }),
   planStarterFolders: (root: string, names: string[]) => call<StarterFolder[]>("plan_starter_folders", { root, names }),
   createStarterFolders: (root: string, names: string[]) => call<StarterFolder[]>("create_starter_folders", { root, names }),
+  speechStatus: () => call<SpeechStatus>("speech_status"),
+  setSpeechModel: (path: string) => call<void>("set_speech_model", { path }),
+  downloadSpeechModel: (id: string) => call<void>("download_speech_model", { id }),
+  loadEdit: (mediaFileId: number) => call<string | null>("load_edit", { mediaFileId }),
+  saveEdit: (mediaFileId: number, docJson: string) => call<void>("save_edit", { mediaFileId, docJson }),
+  transcribeClip: (mediaFileId: number) => call<Transcript>("transcribe_clip", { mediaFileId }),
+  /** Path of a small preview copy the webview can play. */
+  clipProxy: (mediaFileId: number) => call<string>("clip_proxy", { mediaFileId }),
+  /** Base64 JPEGs of the finished video at `times` (seconds in the finished video). */
+  editStills: (mediaFileId: number, plan: RenderPlan, times: number[]) => call<string[]>("edit_stills", { mediaFileId, plan, times }),
+  renderEdit: (root: string, mediaFileId: number, plan: RenderPlan) => call<RenderResult>("render_edit", { root, mediaFileId, plan }),
   /** Opens the system save dialog; resolves to the saved path, or null if cancelled. */
   saveProjectSummary: (projectId: number, markdown: string) => call<string | null>("save_project_summary", { projectId, markdown }),
 };
@@ -205,6 +217,20 @@ export async function pickImages(defaultPath?: string): Promise<string[]> {
     filters: [{ name: "Images", extensions: ["jpg", "jpeg", "png", "webp", "gif", "bmp"] }],
   });
   return Array.isArray(picked) ? picked : typeof picked === "string" ? [picked] : [];
+}
+
+export async function pickModelFile(): Promise<string | null> {
+  if (!inDesktopApp) return "C:\\Demo\\ggml-small.en.bin";
+  const { open } = await import("@tauri-apps/plugin-dialog");
+  const picked = await open({ multiple: false, title: "Choose a whisper.cpp model", filters: [{ name: "Speech model", extensions: ["bin"] }] });
+  return typeof picked === "string" ? picked : null;
+}
+
+/** Progress (0–1) of the running transcription, download or render. Returns a stop function. */
+export async function onEditProgress(fn: (p: number) => void): Promise<() => void> {
+  if (!inDesktopApp) return () => {};
+  const { listen } = await import("@tauri-apps/api/event");
+  return listen<number>("edit-progress", (e) => fn(e.payload));
 }
 
 /** Playable URL for a local file (desktop only; the folder must have been scanned). */

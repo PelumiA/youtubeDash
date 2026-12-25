@@ -12,16 +12,19 @@ explicit confirmation, every change is logged and undoable, and nothing is ever 
 
 | Phase | Module | State |
 |---|---|---|
-| 1 | Media library organizer | **Built**: scan, naming presets, dry-run diff, apply + undo, tags, duplicates, long-clip sections + chapters. Not yet tried on a real media folder. Transcript (Whisper) segmentation not started |
+| 1 | Media library organizer | **Built**: scan, naming presets, dry-run diff, apply + undo, tags, duplicates, long-clip sections + chapters. Scanned on a copy of a real footage folder; renaming, undo and section export are still only tested on generated files |
 | 2 | Thumbnail tester | **Built**: offline heuristic scoring with local OCR, YouTube + Instagram cover overlays, previews, comparison, winner, adjustable weights/overrides, opt-in Claude critique. Not yet tried with your own thumbnails or a live API key |
 | 3 | Idea organizer | **Built**: text / screenshot / paste / drop capture, local OCR, offline + opt-in Claude categorization, confirm-then-scaffold project folders, inbox + search. Not yet tried with a live API key |
 | 4 | Polish | **Built**: first-run setup, Settings page, custom naming presets, global search (Ctrl+K), keyboard shortcuts, project summary export |
+| 5 | Ad editor | **Built**: local transcription, cutting by transcript, filler/stumble/retake/dead-air clean-up, brand captions, hook, call to action, B-roll, storyboard approval, render. Tested on copies of real takes and posted ads, with the smallest speech model. See [what it doesn't do](#not-covered) |
 
 ## Requirements
 
 - Node 20+ and npm
 - Rust (stable) via [rustup](https://rustup.rs). On Windows also the MSVC C++ Build Tools
-- ffmpeg/ffprobe for video metadata and clip sections (`winget install Gyan.FFmpeg`, `brew install ffmpeg`).
+- ffmpeg/ffprobe for video metadata, clip sections and the ad editor (`winget install Gyan.FFmpeg`,
+  `brew install ffmpeg-full`). The ad editor needs version 8 or newer with the `whisper` and `ass`
+  filters. Homebrew's plain `ffmpeg` has no `ass` filter, so it can't draw captions.
   The app also looks in winget/Homebrew/Chocolatey locations, or set `CREATOR_DASHBOARD_FFMPEG_DIR`.
 
 ## Run
@@ -43,17 +46,20 @@ The app is ad-hoc signed (`bundle.macOS.signingIdentity: "-"`), not notarized, s
 once: open it, then approve it under **System Settings → Privacy & Security → Open Anyway**.
 Removing that prompt needs a paid Apple Developer account for signing and notarization.
 On a Mac you can also build locally with `npm run tauri build`. Install ffmpeg with
-`brew install ffmpeg` for video metadata and clip sections.
+`brew install ffmpeg-full` for video metadata, clip sections and the ad editor. The ad editor
+has only been run on Windows so far.
 
 ## Test
 
 ```bash
 npm test                              # rename engine, sections/chapters, contrast/safe-zone math, scoring,
                                       # the thumbnail fixture pack scored with real local OCR, and the
-                                      # idea happy path: screenshot → OCR → suggestion → project folder
+                                      # idea happy path: screenshot → OCR → suggestion → project folder,
+                                      # and the ad editor: word timing, clean-up, cuts, captions, guardrails
 cd src-tauri && cargo test            # scan, apply/undo byte-identical restore, rollback, archive, tags,
                                       # a generated 30-min clip: silence detection, section export, source unchanged,
-                                      # and idea capture/search/scaffolding (never reuses an existing folder)
+                                      # idea capture/search/scaffolding (never reuses an existing folder),
+                                      # and a generated ad: cuts, captions, B-roll, loudness, source unchanged
 ```
 
 ## Layout
@@ -69,11 +75,15 @@ src/
               overrides, why-won), platforms.ts (overlay zones), fixtures/ (test thumbnails)
   ideas/      Module 3: taxonomy.ts (presets, offline suggestion), ocrImage.ts (screenshot OCR prep),
               fixtures/ (test screenshot)
+  editor/     Module 5, pure planning: align.ts (word timing), cleanup.ts (what to cut), timeline.ts,
+              graphics.ts (captions, shared by preview and render), guardrails.ts, plan.ts; plus the
+              UI and fonts/ (Archivo, SIL Open Font License)
   db/         typed bridge to Rust commands + browser demo backend
 src-tauri/src/
   scan.rs     read-only folder scan, metadata, fingerprints
   fsops.rs    the only code that moves files: two-phase moves, rollback, undo log, archive
   sections.rs long-clip sections: silence/scene detection, keyframes, export to _sections/
+  edit.rs     ad editor: transcription, preview copies, storyboard frames, render to _edits/
   tools.rs    locates ffmpeg/ffprobe
   thumbs.rs   projects, thumbnail candidates (referenced in place), settings
   ideas.rs    idea inbox, search, project folder scaffolding (create-only)
@@ -115,6 +125,39 @@ Export writes each section as a new file to `<folder>/_sections/<clip>/NN_<label
 
 The YouTube chapters panel builds a paste-ready `0:00 …` list from the sections and warns
 when YouTube's rules aren't met (start at 0:00, at least 3 chapters, each at least 10 s).
+
+## Ad editor
+
+In the library, pick **Edit ad…** on a talking-head clip. The defaults follow the Groovy Gains
+editing skills.
+
+1. **Words and cuts.** The clip is transcribed on your computer. Ums, stumbles, dead air and
+   repeated takes are listed as suggested cuts. Click words to cut or restore them, and
+   double-click one to fix a misheard word (tick "always" to fix it in every clip).
+2. **Captions and look.** 2–4 word captions with the spoken word in orange, a hook, a call to
+   action, punch-ins on alternate cuts, output shape and loudness.
+3. **B-roll.** Select a few words and cover them with a photo or clip: full screen, framed or top half.
+4. **Storyboard and render.** Rendering stays locked until you've drawn a storyboard (a real frame
+   for every line) and approved it. Any later change needs a new storyboard.
+
+The first time, it asks to download a speech model (488 MB, or 148 MB for the faster one) from
+Hugging Face. After that it works offline. You can also choose a model file you already have.
+
+- **Originals are only read.** Renders go to `<folder>/_edits/<clip>/<clip>_ad_<shape>_v01.mp4` with
+  an `.srt` beside them. A re-render becomes `v02`; earlier versions stay. The library scan skips `_edits/`.
+- **Brand rules.** A body or scale weight in the captions, hook or call to action blocks rendering
+  until you hide it or confirm it isn't one. It only checks text the editor adds: it can't see
+  numbers already in the footage, and doesn't mute them in the audio. B-roll needs a tick to
+  confirm it's real and used with permission.
+- **Output.** H.264, 30 fps (24 or 25 if that's how it was filmed), about 16 Mb/s at most, iPhone HDR converted to normal colour, voice
+  aimed at −14 LUFS. Location and other phone metadata are removed. No music is added.
+- **Speed.** A 23-second ad cut from 4K HDR footage took 71 seconds to render on the
+  development PC. Clips can be up to 30 minutes.
+
+### Not covered
+
+No sound effects, music, animated data cards, words behind the head or effects library. The hook
+font is a condensed Archivo standing in for the brand's Anton.
 
 ## Thumbnail tester
 

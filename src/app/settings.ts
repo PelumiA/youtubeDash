@@ -12,6 +12,8 @@ export const SETTINGS = {
   defaultPlatform: "thumbnails.defaultPlatform",
   taxonomy: "ideas.taxonomy",
   projectsDir: "ideas.projectsDir",
+  editorLook: "editor.look",
+  editorVocab: "editor.vocab",
   onboardingDone: "onboarding.done",
   tourDone: "tour.done",
 } as const;

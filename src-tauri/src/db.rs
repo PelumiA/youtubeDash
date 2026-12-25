@@ -109,6 +109,12 @@ const MIGRATIONS: &[&str] = &[
      ALTER TABLE ideas ADD COLUMN suggestion_json TEXT;
      ALTER TABLE ideas ADD COLUMN updated_at TEXT;
      CREATE INDEX IF NOT EXISTS ideas_status ON ideas(status);",
+    // 3 — ad editor: one saved edit (transcript, cuts, look) per clip.
+    "CREATE TABLE IF NOT EXISTS clip_edits (
+       media_file_id INTEGER PRIMARY KEY REFERENCES media_files(id) ON DELETE CASCADE,
+       doc_json      TEXT NOT NULL,
+       updated_at    TEXT NOT NULL
+     );",
 ];
 
 pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {

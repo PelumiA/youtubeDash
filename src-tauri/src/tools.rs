@@ -32,6 +32,11 @@ fn locate(name: &str) -> Option<PathBuf> {
     if let Some(d) = std::env::var_os(DIR_ENV) {
         dirs.push(PathBuf::from(d));
     }
+    if cfg!(target_os = "macos") {
+        // Homebrew's plain ffmpeg can't draw captions or transcribe. ffmpeg-full can, but
+        // Homebrew leaves it off PATH, so prefer it when it's there.
+        dirs.extend(["/opt/homebrew/opt/ffmpeg-full/bin", "/usr/local/opt/ffmpeg-full/bin"].map(PathBuf::from));
+    }
     if let Some(path) = std::env::var_os("PATH") {
         dirs.extend(std::env::split_paths(&path));
     }

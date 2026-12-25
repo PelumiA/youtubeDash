@@ -14,6 +14,8 @@ use crate::tools;
 pub const ARCHIVE_DIR: &str = "_archive";
 /// Where section exports land; skipped by the scanner so exports show under their source clip.
 pub const SECTIONS_DIR: &str = "_sections";
+/// Ad editor renders; not listed as source media.
+pub const EDITS_DIR: &str = "_edits";
 pub const MAX_SCAN_FILES: usize = 10_000;
 const FINGERPRINT_CHUNK: u64 = 64 * 1024;
 
@@ -52,7 +54,7 @@ pub fn kind_for_ext(ext: &str) -> Option<&'static str> {
 }
 
 fn is_skipped_dir(name: &str) -> bool {
-    name == ARCHIVE_DIR || name == SECTIONS_DIR || name.starts_with('.') || name == "$RECYCLE.BIN" || name == "node_modules"
+    name == ARCHIVE_DIR || name == SECTIONS_DIR || name == EDITS_DIR || name.starts_with('.') || name == "$RECYCLE.BIN" || name == "node_modules"
 }
 
 /// Walks `root` and inventories media files, reading metadata on all cores.

@@ -37,6 +37,7 @@ export const TOUR: TourStep[] = [
       "Scan a folder to list every video, photo and audio file. Scanning only reads.",
       "Each file gets a type guessed from its shape (vertical video → reel, horizontal → talking-head, audio → b-roll). It doesn't look at what's in the clip, so fix types per row.",
       "Rename to a naming pattern and optionally sort into type folders. You always preview first, and Undo puts everything back. Duplicates are archived, never deleted.",
+      "Edit ad… turns a talking clip into a captioned reel: it cuts ums and dead air, and you approve a storyboard before it renders.",
       "Long clips: Split… finds silences and scene cuts so you can mark and export sections.",
     ],
   },
